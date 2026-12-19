@@ -1,0 +1,4 @@
+/target/
+**/*.tmp.mp4
+*.log
+.DS_Store
