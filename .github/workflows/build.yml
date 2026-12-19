@@ -25,24 +25,24 @@ jobs:
         run: cargo build --release --target x86_64-pc-windows-msvc
 
       - name: Download FFmpeg essentials
-        shell: bash
+        shell: pwsh
         run: |
-          curl -L --retry 3 -o ffmpeg.zip https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip
-          unzip -q ffmpeg.zip
-          ls -d ffmpeg-*/
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile "ffmpeg.zip"
+          Expand-Archive -Path "ffmpeg.zip" -DestinationPath "ffmpeg_extract" -Force
 
       - name: Assemble portable release
-        shell: bash
+        shell: pwsh
         run: |
-          mkdir -p release/bin
-          cp target/x86_64-pc-windows-msvc/release/dji-video-merge.exe release/
-          FFMPEG_DIR=$(ls -d ffmpeg-*/ | head -1)
-          cp "$FFMPEG_DIR/bin/ffmpeg.exe" release/bin/
-          cp "$FFMPEG_DIR/bin/ffprobe.exe" release/bin/
-          cp "$FFMPEG_DIR/LICENSE" release/bin/LICENSE 2>/dev/null || true
-          cp README.md release/
-          cd release
-          7z a -tzip ../dji-video-merge-windows.zip .
+          $ffmpegDir = Get-ChildItem -Directory "ffmpeg_extract" | Select-Object -First 1
+          New-Item -ItemType Directory -Force -Path "release/bin" | Out-Null
+          Copy-Item "target/x86_64-pc-windows-msvc/release/dji-video-merge.exe" "release/"
+          Copy-Item "$($ffmpegDir.FullName)/bin/ffmpeg.exe" "release/bin/"
+          Copy-Item "$($ffmpegDir.FullName)/bin/ffprobe.exe" "release/bin/"
+          $lic = Get-ChildItem -Path $ffmpegDir.FullName -Filter "LICENSE*" -File -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($lic) { Copy-Item $lic.FullName "release/bin/LICENSE" }
+          Copy-Item "README.md" "release/"
+          Compress-Archive -Path "release/*" -DestinationPath "dji-video-merge-windows.zip" -Force
+          Get-Item "dji-video-merge-windows.zip" | Select-Object Name, Length
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
