@@ -19,7 +19,8 @@ impl MediaKind {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WavInfo {
+pub struct AudioInfo {
+    /// 视频内音轨的编码（通常为 aac）；记录在原报告中，不强制无损
     pub codec: String,
     pub sample_rate: u32,
     pub channels: u32,
@@ -34,9 +35,9 @@ pub struct MediaItem {
     pub kind: MediaKind,
     pub name: String,
     pub path: PathBuf,
-    /// 视频的同名 WAV；照片为 None
-    pub wav: Option<PathBuf>,
-    pub wav_info: Option<WavInfo>,
+    /// 音频源：视频文件自身的内置音轨（照片为 None）
+    pub audio_src: Option<PathBuf>,
+    pub audio_info: Option<AudioInfo>,
     /// 源视频帧数（照片固定 60）
     pub source_frames: u64,
     /// 目标帧数（经 1001/1000 换算）

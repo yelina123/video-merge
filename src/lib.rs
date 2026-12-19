@@ -8,4 +8,3 @@ pub mod scan;
 pub mod ui;
 pub mod util;
 pub mod verify;
-pub mod winjob;

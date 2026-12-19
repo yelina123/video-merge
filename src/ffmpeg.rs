@@ -192,7 +192,9 @@ fade=t=in:st=0:d={:.3},fade=t=out:st={}:d={:.3}",
 }
 
 /// 生成音频母版 FLAC 的全部参数。
-/// 视频源用同名 WAV，照片用 anullsrc 数字静音；每段裁尾/补零到精确采样数后淡入淡出，再 concat。
+/// 视频段用视频文件自身的内置音轨（如 AAC），经 aformat 转 48k/stereo/dbl；
+/// 照片段用 anullsrc 数字静音。每段裁尾/补零到精确采样数后淡入淡出，再 concat。
+/// 目的：把音轨强制封装进 FLAC/ALAC 24bit 容器，满足 B 站 Hi-Res 格式门槛，避免平台二次压音频。
 pub fn audio_flac_args(items: &[MediaItem], out: &Path) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     v.push("-y".into());
@@ -204,8 +206,9 @@ pub fn audio_flac_args(items: &[MediaItem], out: &Path) -> Vec<String> {
     for it in items {
         match it.kind {
             crate::model::MediaKind::Video => {
+                // 音频源就是视频文件本身，取其中音轨
                 v.push("-i".into());
-                v.push(it.wav.as_ref().unwrap().to_string_lossy().into_owned());
+                v.push(it.path.to_string_lossy().into_owned());
             }
             crate::model::MediaKind::Photo => {
                 v.push("-f".into());
@@ -442,7 +445,7 @@ mod tests {
     fn item(seq: u32, kind: MediaKind, frames: u64) -> MediaItem {
         MediaItem {
             seq, kind, name: format!("x{:04}", seq), path: PathBuf::from("x.mp4"),
-            wav: Some(PathBuf::from("x.WAV")), wav_info: None,
+            audio_src: Some(PathBuf::from("x.mp4")), audio_info: None,
             source_frames: frames, target_frames: frames, slot_samples: frames * 1600,
             start_frame: 0, end_frame: frames, start_sec: 0.0,
             end_sec: frames as f64 / 30.0, pinned: false,

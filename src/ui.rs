@@ -316,7 +316,7 @@ impl eframe::App for App {
                 ui.label(format!("上传备用：{}", r.mp4.display()));
                 ui.label(format!("制作报告：{}", r.report.display()));
                 ui.label(egui::RichText::new(
-                    "提示：源 WAV 为 16bit，转 24bit 仅为满足 B 站 Hi-Res 无损封装门槛，不增加真实细节；投稿时请手动勾选 Hi-Res 无损音质。"
+                    "提示：音源取自视频内置音轨（多为 AAC 有损），强制封装为 24bit/48kHz 无损格式，仅为满足 B 站 Hi-Res 门槛、避免平台二次压音频，并非真实无损提升；投稿时请手动勾选 Hi-Res 无损音质。"
                 ).small().weak());
             }
 

@@ -1,4 +1,5 @@
-//! 扫描主目录、解析 DJI 命名、数值排序、置顶去重、WAV 预检、生成不可变 Manifest。
+//! 扫描主目录、解析 DJI 命名、数值排序、置顶去重、音轨探测、生成不可变 Manifest。
+//! 音频源为视频文件自身的内置音轨（AAC 等），不再强制外部 WAV。
 
 use anyhow::{anyhow, Result};
 use regex::Regex;
@@ -7,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::config;
-use crate::model::{Manifest, MediaItem, MediaKind, WavInfo};
+use crate::model::{AudioInfo, Manifest, MediaItem, MediaKind};
 use crate::probe::{probe_audio, probe_video};
 
 /// 解析 DJI 文件名，返回 (末尾四位序号, 扩展名小写)。
@@ -26,50 +27,20 @@ fn is_media_ext(ext: Option<&std::ffi::OsStr>) -> bool {
         .unwrap_or(false)
 }
 
-/// 校验 WAV：必须存在、PCM、48kHz、双声道、16/24bit。
-fn check_wav(wav: &Path, label: &str) -> Result<WavInfo> {
-    if !wav.is_file() {
-        return Err(anyhow!("视频 {} 缺少同名 WAV：{}", label, wav.display()));
+/// 探测视频内音轨信息（不强制无损，仅记录）。无音轨则报错。
+fn check_video_audio(path: &Path, label: &str) -> Result<AudioInfo> {
+    let p = probe_audio(path)
+        .map_err(|e| anyhow!("视频 {} 无法读取内置音轨：{}", label, e))?;
+    if p.codec.is_empty() {
+        return Err(anyhow!("视频 {} 没有内置音频轨道，无法作为音源", label));
     }
-    let p = probe_audio(wav).map_err(|e| anyhow!("视频 {} 的 WAV 无法探测：{}", label, e))?;
-    let codec = p.codec.to_ascii_lowercase();
-    if !codec.starts_with("pcm_s16") && !codec.starts_with("pcm_s24") {
-        return Err(anyhow!(
-            "视频 {} 的 WAV 不是 PCM（实际 {}），拒绝用 AAC 冒充无损",
-            label,
-            p.codec
-        ));
-    }
-    if p.sample_rate != config::SAMPLE_RATE {
-        return Err(anyhow!(
-            "视频 {} 的 WAV 采样率为 {}Hz，要求 {}Hz",
-            label,
-            p.sample_rate,
-            config::SAMPLE_RATE
-        ));
-    }
-    if p.channels != config::CHANNELS {
-        return Err(anyhow!(
-            "视频 {} 的 WAV 声道数为 {}，要求双声道",
-            label,
-            p.channels
-        ));
-    }
-    if p.bits != 16 && p.bits != 24 {
-        return Err(anyhow!("视频 {} 的 WAV 位深为 {}bit，要求 16 或 24bit", label, p.bits));
-    }
-    Ok(WavInfo {
+    Ok(AudioInfo {
         codec: p.codec,
         sample_rate: p.sample_rate,
         channels: p.channels,
         bits: p.bits,
         duration: p.duration,
     })
-}
-
-/// 同目录同名 WAV：把扩展名替换为 WAV。
-fn sibling_wav(path: &Path) -> PathBuf {
-    path.with_extension("WAV")
 }
 
 /// 规范化路径用于去重比较；失败则退回原路径。
@@ -94,7 +65,6 @@ pub fn build_manifest(
         if ext != "mp4" {
             return Err(anyhow!("置顶视频必须是 MP4 文件：{}", p.display()));
         }
-        // 置顶视频必须可读（ffprobe 能识别视频流）
         let vp = probe_video(p)
             .map_err(|e| anyhow!("置顶视频无法读取：{}（{}）", p.display(), e))?;
         if vp.frames == 0 {
@@ -123,7 +93,6 @@ pub fn build_manifest(
         entries.push(p);
     }
 
-    // 解析命名、检查重复序号
     let mut seq_seen: HashSet<u32> = HashSet::new();
     let mut parsed: Vec<(u32, MediaKind, PathBuf)> = Vec::new();
     let pinned_norm = pinned.map(norm);
@@ -160,16 +129,15 @@ pub fn build_manifest(
         if vp.frames == 0 {
             return Err(anyhow!("置顶视频帧数为 0：{}", p.display()));
         }
-        let wav = sibling_wav(p);
-        let wi = check_wav(&wav, &name)?;
+        let ai = check_video_audio(p, &name)?;
         let tf = config::target_frames(vp.frames);
         items.push(MediaItem {
             seq,
             kind: MediaKind::Video,
             name,
             path: p.to_path_buf(),
-            wav: Some(wav),
-            wav_info: Some(wi),
+            audio_src: Some(p.to_path_buf()),
+            audio_info: Some(ai),
             source_frames: vp.frames,
             target_frames: tf,
             slot_samples: config::slot_samples(tf),
@@ -183,20 +151,18 @@ pub fn build_manifest(
 
     for (seq, kind, path) in parsed {
         let name = path.file_name().and_then(|x| x.to_str()).unwrap_or("").to_string();
-        let (wav, wav_info, src_frames, tf) = match kind {
+        let (audio_src, audio_info, src_frames, tf) = match kind {
             MediaKind::Video => {
                 let vp = probe_video(&path)
                     .map_err(|e| anyhow!("视频 {} 无法探测：{}", name, e))?;
                 if vp.frames == 0 {
                     return Err(anyhow!("视频帧数为 0：{}", name));
                 }
-                let w = sibling_wav(&path);
-                let wi = check_wav(&w, &name)?;
+                let ai = check_video_audio(&path, &name)?;
                 let tf = config::target_frames(vp.frames);
-                (Some(w), Some(wi), vp.frames, tf)
+                (Some(path.clone()), Some(ai), vp.frames, tf)
             }
             MediaKind::Photo => {
-                // 照片在编码阶段解码为 PNG；此处只设定固定槽位
                 (None, None, config::PHOTO_FRAMES, config::PHOTO_FRAMES)
             }
         };
@@ -205,8 +171,8 @@ pub fn build_manifest(
             kind,
             name,
             path,
-            wav,
-            wav_info,
+            audio_src,
+            audio_info,
             source_frames: src_frames,
             target_frames: tf,
             slot_samples: config::slot_samples(tf),

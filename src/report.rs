@@ -56,7 +56,7 @@ pub fn write_report(
         lines.push(format!("  - {}", n));
     }
     lines.push("".to_string());
-    lines.push("说明：源 WAV 为 16bit，转 24bit 仅满足 B 站 Hi-Res 无损封装的技术门槛，不会增加真实录音细节。投稿时请手动勾选 Hi-Res 无损音质。".to_string());
+    lines.push("音源：取自各视频文件自身的内置音轨（通常为 AAC 有损）。强制转为 24bit/48kHz 无损容器（FLAC/ALAC），仅为满足 B 站 Hi-Res 格式门槛、避免平台二次压缩音频，并非真实无损音质提升。投稿时请手动勾选 Hi-Res 无损音质。".to_string());
 
     fs::write(path, lines.join("\n"))?;
 
