@@ -42,6 +42,22 @@ fn make_photo(path: &Path) {
     ]);
 }
 
+fn ffprobe_audio(path: &Path) -> serde_json::Value {
+    let out = Command::new("ffprobe").args([
+        "-v", "error", "-select_streams", "a:0",
+        "-show_entries", "stream=codec_name,sample_rate,channels,bits_per_raw_sample,bits_per_sample,duration",
+        "-of", "json",
+    ]).arg(path).output().unwrap();
+    assert!(out.status.success(), "ffprobe failed: {}", String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn json_num(v: &serde_json::Value, k: &str) -> u64 {
+    v.get(k).and_then(|x| x.as_str()).and_then(|x| x.parse::<u64>().ok())
+        .or_else(|| v.get(k).and_then(|x| x.as_u64()))
+        .unwrap_or(0)
+}
+
 fn temp_dir(tag: &str) -> PathBuf {
     let p = std::env::temp_dir().join(format!("dji_{}_{}", tag, std::process::id()));
     let _ = fs::remove_dir_all(&p);
@@ -154,6 +170,24 @@ fn e2e_synthetic_pipeline() {
                 assert!(r.mp4.is_file(), "mp4 missing");
                 assert!(r.report.is_file(), "report missing");
                 assert!(r.mkv.metadata().unwrap().len() > 1000);
+
+                // 实测两个成品的音频规格，对应 B 站 Hi-Res 三条硬指标
+                for (label, path, want) in [
+                    ("MKV/FLAC", &r.mkv, "flac"),
+                    ("MP4/ALAC", &r.mp4, "alac"),
+                ] {
+                    let j = ffprobe_audio(path);
+                    let s = &j["streams"][0];
+                    let codec = s["codec_name"].as_str().unwrap_or("");
+                    let sr = json_num(s, "sample_rate");
+                    let ch = json_num(s, "channels");
+                    let bpr = s["bits_per_raw_sample"].as_str().unwrap_or("");
+                    println!("{} audio: codec={}, {}Hz, {}ch, bits_per_raw_sample={}", label, codec, sr, ch, bpr);
+                    assert_eq!(codec, want);
+                    assert_eq!(sr, 48000);
+                    assert_eq!(ch, 2);
+                    assert_eq!(bpr, "24");
+                }
                 println!("E2E OK: {:?}, {:?}", r.mkv, r.mp4);
                 break;
             }
